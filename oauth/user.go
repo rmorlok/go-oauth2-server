@@ -135,8 +135,11 @@ func (s *Service) createUserCommon(db *gorm.DB, roleID, username, password strin
 	}
 
 	// Check the username is available
-	if s.UserExists(user.Username) {
+	var existing models.OauthUser
+	if err := db.Where("username = LOWER(?)", user.Username).First(&existing).Error; err == nil {
 		return nil, ErrUsernameTaken
+	} else if !gorm.IsRecordNotFoundError(err) {
+		return nil, err
 	}
 
 	// Create the user

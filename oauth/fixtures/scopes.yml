@@ -39,3 +39,12 @@
     is_default: false
     created_at: 'ON_INSERT_NOW()'
     updated_at: 'ON_UPDATE_NOW()'
+
+- table: 'oauth_scopes'
+  pk:
+    id: "5"
+  fields:
+    scope: 'openid'
+    is_default: false
+    created_at: 'ON_INSERT_NOW()'
+    updated_at: 'ON_UPDATE_NOW()'

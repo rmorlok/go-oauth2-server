@@ -37,6 +37,10 @@ var (
 			Name:     "client_require_pkce",
 			Function: migrate0007,
 		},
+		{
+			Name:     "user_email_verified",
+			Function: migrate0008,
+		},
 	}
 )
 
@@ -195,6 +199,15 @@ func migrate0006(db *gorm.DB, name string) error {
 func migrate0007(db *gorm.DB, name string) error {
 	if err := db.AutoMigrate(new(OauthClient)).Error; err != nil {
 		return fmt.Errorf("Error adding require_pkce column: %s", err)
+	}
+	return nil
+}
+
+// migrate0008 adds nullable email verification. Existing users have no
+// verification status until one is explicitly set.
+func migrate0008(db *gorm.DB, name string) error {
+	if err := db.AutoMigrate(new(OauthUser)).Error; err != nil {
+		return fmt.Errorf("Error adding email verification column: %s", err)
 	}
 	return nil
 }

@@ -98,21 +98,18 @@ func (s *Service) createClient(w http.ResponseWriter, r *http.Request) {
 }
 
 type createUserRequest struct {
-	Username    string `json:"username"`
-	Password    string `json:"password"`
-	Role        string `json:"role"`
-	Email       string `json:"email,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Sub         string `json:"sub,omitempty"`
+	Username      string       `json:"username"`
+	Password      string       `json:"password"`
+	Role          string       `json:"role"`
+	Email         string       `json:"email,omitempty"`
+	EmailVerified optionalBool `json:"email_verified,omitempty"`
+	DisplayName   string       `json:"display_name,omitempty"`
+	Sub           string       `json:"sub,omitempty"`
 }
 
 type userResponse struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Role        string `json:"role"`
-	Email       string `json:"email,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Sub         string `json:"sub,omitempty"`
+	identityResponse
+	Role string `json:"role"`
 }
 
 func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
@@ -125,12 +122,23 @@ func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, "username is required", http.StatusBadRequest)
 		return
 	}
+	if req.EmailVerified.Value.Valid && req.EmailVerified.Value.Bool && req.Email == "" {
+		response.Error(w, "email_verified requires an email address", http.StatusBadRequest)
+		return
+	}
 	role := req.Role
 	if role == "" {
 		role = roles.User
 	}
 
-	user, err := s.oauthService.CreateUser(role, req.Username, req.Password)
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		response.Error(w, tx.Error.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+
+	user, err := s.oauthService.CreateUserTx(tx, role, req.Username, req.Password)
 	if err != nil {
 		response.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -141,6 +149,9 @@ func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
 	if req.Email != "" {
 		updates["email"] = util.StringOrNull(req.Email)
 	}
+	if req.EmailVerified.Present {
+		updates["email_verified"] = req.EmailVerified.Value
+	}
 	if req.DisplayName != "" {
 		updates["display_name"] = util.StringOrNull(req.DisplayName)
 	}
@@ -148,28 +159,20 @@ func (s *Service) createUser(w http.ResponseWriter, r *http.Request) {
 		updates["sub_override"] = util.StringOrNull(req.Sub)
 	}
 	if len(updates) > 0 {
-		if err := s.db.Model(user).Updates(updates).Error; err != nil {
+		if err := tx.Model(user).Updates(updates).Error; err != nil {
 			response.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		s.db.Where("id = ?", user.ID).First(user)
+		if err := tx.Where("id = ?", user.ID).First(user).Error; err != nil {
+			response.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
 	}
-
-	resp := userResponse{
-		ID:       user.ID,
-		Username: user.Username,
-		Role:     user.RoleID.String,
+	if err := tx.Commit().Error; err != nil {
+		response.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	if user.Email.Valid {
-		resp.Email = user.Email.String
-	}
-	if user.DisplayName.Valid {
-		resp.DisplayName = user.DisplayName.String
-	}
-	if user.SubOverride.Valid {
-		resp.Sub = user.SubOverride.String
-	}
-	response.WriteJSON(w, resp, http.StatusCreated)
+	response.WriteJSON(w, userResponse{identityResponse: marshalIdentity(user), Role: user.RoleID.String}, http.StatusCreated)
 }
 
 func (s *Service) health(w http.ResponseWriter, r *http.Request) {

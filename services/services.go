@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/RichardKnop/go-oauth2-server/config"
@@ -61,6 +62,11 @@ func Init(cnf *config.Config, db *gorm.DB) error {
 		provider, err := oidc.NewProvider(cnf)
 		if err != nil {
 			return err
+		}
+		if provider != nil {
+			if err := oauth.EnsureOIDCScope(db); err != nil {
+				return fmt.Errorf("registering OIDC scope: %w", err)
+			}
 		}
 		OauthService = oauth.NewService(cnf, db, provider)
 	}

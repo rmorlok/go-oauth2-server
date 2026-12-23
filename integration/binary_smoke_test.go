@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
 )
 
 // TestBinarySmoke proves the runserver --test-mode CLI path works
@@ -25,9 +27,32 @@ import (
 // and runs once per `go test ./integration/...` invocation.
 func TestBinarySmoke(t *testing.T) {
 	bin := buildBinary(t)
-	port := freePort(t)
+	t.Run("OAuth only", func(t *testing.T) {
+		port := freePort(t)
+		issuer := fmt.Sprintf("http://127.0.0.1:%d", port)
+		startBinary(t, bin, port)
+		if _, err := oidc.NewProvider(t.Context(), issuer); err == nil {
+			t.Fatal("discovery should be unavailable without OIDC configuration")
+		}
+	})
+	t.Run("OIDC", func(t *testing.T) {
+		port := freePort(t)
+		issuer := fmt.Sprintf("http://127.0.0.1:%d", port)
+		startBinary(t, bin, port, "--oidc-issuer", issuer, "--oidc-allow-insecure-http")
+		provider, err := oidc.NewProvider(t.Context(), issuer)
+		if err != nil {
+			t.Fatalf("discover test-mode binary: %v", err)
+		}
+		if want := issuer + "/v1/oauth/tokens"; provider.Endpoint().TokenURL != want {
+			t.Fatalf("token endpoint = %q, want %q", provider.Endpoint().TokenURL, want)
+		}
+	})
+}
 
-	cmd := exec.Command(bin, "runserver", "--test-mode", "--test-port", strconv.Itoa(port))
+func startBinary(t *testing.T, bin string, port int, flags ...string) {
+	t.Helper()
+	args := append([]string{"runserver", "--test-mode", "--test-port", strconv.Itoa(port)}, flags...)
+	cmd := exec.Command(bin, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out

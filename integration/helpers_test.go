@@ -28,18 +28,20 @@ type registeredClient struct {
 }
 
 type registeredUser struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Role        string `json:"role"`
-	Email       string `json:"email,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Sub         string `json:"sub,omitempty"`
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Role          string `json:"role"`
+	Email         string `json:"email,omitempty"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	DisplayName   string `json:"display_name,omitempty"`
+	Sub           string `json:"sub,omitempty"`
 }
 
 // tokenResponse is the typed view of a /v1/oauth/tokens response.
 type tokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
+	IDToken      string `json:"id_token,omitempty"`
 	TokenType    string `json:"token_type"`
 	Scope        string `json:"scope"`
 	ExpiresIn    int    `json:"expires_in"`
@@ -80,10 +82,11 @@ func registerClient(t *testing.T, ts *testServer, key, secret, redirectURI strin
 }
 
 type userOpts struct {
-	Role        string
-	Email       string
-	DisplayName string
-	Sub         string
+	Role          string
+	Email         string
+	EmailVerified *bool
+	DisplayName   string
+	Sub           string
 }
 
 func registerUser(t *testing.T, ts *testServer, username, password string, opts ...userOpts) *registeredUser {
@@ -99,6 +102,9 @@ func registerUser(t *testing.T, ts *testServer, username, password string, opts 
 		}
 		if o.Email != "" {
 			body["email"] = o.Email
+		}
+		if o.EmailVerified != nil {
+			body["email_verified"] = *o.EmailVerified
 		}
 		if o.DisplayName != "" {
 			body["display_name"] = o.DisplayName
@@ -124,6 +130,7 @@ type authorizeParams struct {
 	RedirectURI         string          // defaults to Client.RedirectURI
 	Scope               string
 	State               string
+	Nonce               string
 	GrantedScope        string
 	CodeChallenge       string
 	CodeChallengeMethod string
@@ -154,6 +161,9 @@ func authorize(t *testing.T, ts *testServer, decision string, p authorizeParams)
 	}
 	if p.State != "" {
 		body["state"] = p.State
+	}
+	if p.Nonce != "" {
+		body["nonce"] = p.Nonce
 	}
 	if p.GrantedScope != "" {
 		body["granted_scope"] = p.GrantedScope

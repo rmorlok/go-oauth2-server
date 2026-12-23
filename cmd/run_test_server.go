@@ -24,12 +24,8 @@ import (
 // The handler assembly itself lives in testmode.BuildTestApp so the same
 // middleware chain is used by integration tests, ensuring the binary and
 // the test harness can't drift.
-func RunTestServer(dbPath string, port int, opts ...config.TelemetryOptions) error {
-	var configOpts config.TelemetryOptions
-	if len(opts) > 0 {
-		configOpts = opts[0]
-	}
-	cnf := testmode.NewConfigWithOptions(dbPath, configOpts)
+func RunTestServer(dbPath string, port int, opts ...config.ServerOption) error {
+	cnf := testmode.NewConfigWithOptions(dbPath, opts...)
 
 	db, err := database.NewDatabase(cnf)
 	if err != nil {

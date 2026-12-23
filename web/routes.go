@@ -22,6 +22,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.registerForm,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newGuestMiddleware(s),
 				newClientMiddleware(s),
 			},
@@ -33,6 +34,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.register,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newGuestMiddleware(s),
 				newClientMiddleware(s),
 			},
@@ -44,6 +46,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.loginForm,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newGuestMiddleware(s),
 				newClientMiddleware(s),
 			},
@@ -55,6 +58,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.login,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newGuestMiddleware(s),
 				newClientMiddleware(s),
 			},
@@ -76,6 +80,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.authorizeForm,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newLoggedInMiddleware(s),
 				newClientMiddleware(s),
 			},
@@ -87,6 +92,7 @@ func (s *Service) GetRoutes() []routes.Route {
 			HandlerFunc: s.authorize,
 			Middlewares: []negroni.Handler{
 				new(parseFormMiddleware),
+				&oidcAuthorizeMiddleware{service: s},
 				newLoggedInMiddleware(s),
 				newClientMiddleware(s),
 			},

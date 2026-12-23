@@ -17,6 +17,7 @@ behavior toggles.
 ## Table of contents
 
 - [Starting test mode](#starting-test-mode)
+- [OpenID Connect](#openid-connect)
 - [Endpoint summary](#endpoint-summary)
 - [Bootstrap](#bootstrap)
   - [`GET /test/health`](#get-testhealth)
@@ -77,8 +78,8 @@ When `--test-mode` is on:
   [`POST /test/refresh-tokens/rotate-policy`](#post-testrefresh-tokensrotate-policy).
 - Synthetic refresh tokens with the `rt_` prefix are accepted by the
   refresh-token grant without preloading provider-side refresh-token rows.
-- The `profile` and `email` scopes are seeded alongside the production
-  defaults (`read`, `read_write`).
+- The non-default `openid`, `profile` and `email` scopes are seeded
+  alongside the existing OAuth scopes (`read`, `read_write`).
 - Telemetry remains default-off. Enable it for Kubernetes load-test
   runs with `--telemetry` or `GO_OAUTH2_TELEMETRY_ENABLED=true`.
   The flags `--otel-endpoint`, `--otel-protocol`,
@@ -91,6 +92,34 @@ exactly as in production. `/test/resource/{path}` is *also* mounted
 when `--test-mode` is off (production binary) so an operator can
 manually validate an OAuth flow against a real protected resource;
 see [Sample resource](#sample-resource).
+
+## OpenID Connect
+
+To enable OIDC in test mode, provide the canonical issuer. For local
+HTTP, explicitly permit the development exception.
+
+```sh
+go-oauth2-server runserver --test-mode \
+  --oidc-issuer http://127.0.0.1:8080 \
+  --oidc-allow-insecure-http
+```
+
+The provider serves `/.well-known/openid-configuration` and
+`/v1/oauth/jwks`, with an ephemeral RSA signing key by default. Set
+`--oidc-signing-key-file` to use an existing key. The OIDC authorization
+code flow supports S256 PKCE and an optional nonce, with RS256-signed ID
+tokens on successful exchange of a code granted `openid`. Ordinary
+OAuth token responses retain their existing shape.
+
+Use `openid` to retrieve the subject from `/v1/oauth/userinfo`, `profile`
+for name and preferred username, and `email` for email and a known
+boolean `email_verified` value. ID tokens use the same subject and scope
+mapping. Userless tokens cannot retrieve UserInfo. Dynamic registration,
+implicit and hybrid OIDC flows, and ID tokens on refresh are outside the
+supported subset.
+
+See the [local OIDC setup guide](oidc.md) for a container startup and seed
+sequence, networking, and production OIDC configuration.
 
 ## Endpoint summary
 
@@ -168,8 +197,8 @@ whitespace-delimited token becomes a row (`is_default=false`) if not
 already present. Idempotent on the unique `scope` column; declaring
 already-seeded names like `read` is a no-op. This lets tests use
 semantically meaningful scope names (`write`, `admin`, etc.) without
-being limited to the four seeded scopes (`read`, `read_write`,
-`profile`, `email`). Registration is global rather than per-client;
+being limited to the seeded scopes (`read`, `read_write`,
+`profile`, `email`, `openid`). Registration is global rather than per-client;
 once a scope exists, any client may request it at `/test/authorize`.
 
 **Response 201**
@@ -210,8 +239,9 @@ Register a user. Test-mode only.
   "password": "string",      // optional; required if you plan to use password grant
   "role": "string",          // optional; defaults to "user". "superuser" or "user"
   "email": "string",         // optional; surfaced via /v1/oauth/userinfo
+  "email_verified": true,    // optional; true, false, or null (unknown)
   "display_name": "string",  // optional; surfaced as `name` in userinfo
-  "sub": "string"            // optional; overrides the user's UUID as the userinfo `sub`
+  "sub": "string"            // optional; overrides the user's UUID as `sub`
 }
 ```
 
@@ -223,12 +253,16 @@ Register a user. Test-mode only.
   "username": "string",
   "role": "string",
   "email": "string",
+  "email_verified": true,
   "display_name": "string",
   "sub": "string"
 }
 ```
 
-Empty optional fields are omitted from the response.
+Empty optional fields are omitted from the response. The verification
+field preserves both `true` and `false`. Omit it or pass `null` for an
+unknown verification state. An explicitly verified email must have an
+address.
 
 ### `POST /test/users/{id}/identity`
 
@@ -242,17 +276,23 @@ empty string to clear a field.
 {
   "sub": "string|null",          // optional; updates sub_override
   "email": "string|null",
+  "email_verified": false,       // optional; true, false, or null
   "display_name": "string|null"
 }
 ```
 
 **Response 200**
 
-The full identity record (same shape as the create response).
+The full identity record (same shape as the create response). If the
+email changes, existing verification is cleared unless a new explicit
+verification state is supplied. When the email stays the same, omitted
+verification retains its previous value. Explicit `null` clears
+verification, and clearing the address clears verification too.
 
 **Errors**
 
 - `404` — unknown user id.
+- `400` — invalid verification value, including a verified identity without an email.
 
 ### `POST /test/users/{id}/swap-subject`
 
@@ -288,6 +328,7 @@ followed.
   "redirect_uri": "string",               // optional; falls back to client's registered URI
   "scope": "string",                      // optional; defaults to default scope
   "state": "string",                      // optional; echoed verbatim in the redirect
+  "nonce": "string",                      // optional OIDC nonce; stored verbatim in the code
   "decision": "approve" | "deny",         // required
   "granted_scope": "string",              // optional; narrower-than-requested scope to actually grant
   "code_challenge": "string",             // optional, RFC 7636
@@ -295,8 +336,15 @@ followed.
 }
 ```
 
-For `decision: "deny"` only `client_id`, `decision`, and (optionally)
-`state` and `redirect_uri` matter; user lookup is skipped.
+For `decision: "deny"`, user lookup is skipped. Include `scope` for an
+OIDC denial so the provider validates the OIDC callback.
+
+When the provider is enabled and the request includes `openid`, specify
+the exact registered `redirect_uri` for both approval and denial and use
+S256 for PKCE. A supplied nonce is returned in the signed ID token after
+exchange. If `granted_scope` is supplied, it must be a subset of the
+requested scopes, and an ID token is issued only if the granted scopes
+include `openid`.
 
 **Response 200**
 
@@ -794,10 +842,8 @@ secrets:
 |---|---|
 | `Authorization` header | Scheme preserved, value masked: `Basic <redacted>`, `Bearer <redacted>` |
 | `Cookie`, `Set-Cookie` | Dropped from recorded headers entirely |
-| Form `client_secret` | `<redacted>` |
-| Form `password` | `<redacted>` |
-| Form `code_verifier` | `<redacted>` |
-| Form `refresh_token` | `<redacted>` |
+| Form or query `client_secret`, `password`, `code_verifier` | `<redacted>` |
+| Form or query `refresh_token`, `access_token`, `token`, `id_token`, `id_token_hint` | `<redacted>` |
 
 These rules apply to every request that hits a recordable endpoint;
 they cannot be disabled in test mode.
@@ -810,7 +856,8 @@ they cannot be disabled in test mode.
 | Database | postgres | embedded SQLite (`:memory:` by default) |
 | Refresh-token rotation | off (legacy reuse) | on by default; toggleable via [`/test/refresh-tokens/rotate-policy`](#post-testrefresh-tokensrotate-policy) |
 | Synthetic `rt_` refresh tokens | not available | available for load tests after normal client auth |
-| Default scopes | `read`, `read_write` | `read`, `read_write`, `profile`, `email` |
+| Seeded scopes | `read`, `read_write`, `profile`, `email`, `openid` | Same as production (`read` is the default scope) |
+| OIDC configuration | Optional issuer and operator signing key | Optional issuer and signing key (ephemeral key by default) |
 | `/test/*` control plane | not mounted | mounted |
 | `/test/resource/{path}` | **mounted** (sample resource) | mounted (with policy + recorder + scriptable) |
 | `/test/load/resource/{path}` | not mounted | mounted as non-recorded fast sink |
@@ -821,6 +868,7 @@ they cannot be disabled in test mode.
 ## Related documentation
 
 - Production OAuth flows and grant types: [README](../README.md)
+- Local OpenID Connect login and container setup: [oidc.md](./oidc.md)
 - Integration test gaps doc (proxy-side responsibilities): [integration_test_gaps.md](./integration_test_gaps.md)
 - Live integration suite that exercises every endpoint here:
   [`integration/`](../integration)

@@ -26,6 +26,7 @@ This service implements [OAuth 2.0 specification](https://tools.ietf.org/html/rf
   * [Userinfo](#userinfo)
   * [PKCE (RFC 7636)](#pkce-rfc-7636)
   * [Per-Client Auth Methods (RFC 7591)](#per-client-auth-methods-rfc-7591)
+* [OpenID Connect](#openid-connect)
 * [Test Mode](#test-mode)
 * [Telemetry](#telemetry)
 * [Plugins](#plugins)
@@ -405,7 +406,7 @@ Revoking a refresh token cascades: every unrevoked access token associated with 
 
 ### Userinfo
 
-`GET /v1/oauth/userinfo` (also `POST` per RFC 7662) returns identity claims for the user the access token represents. The token must include either `profile` or `email` in its scope; tokens without one of those scopes receive `403 insufficient_scope`. `client_credentials` tokens (no associated user) also receive `403`.
+`GET /v1/oauth/userinfo` (also `POST` per RFC 7662) returns identity claims for the user the access token represents. In OAuth-only flows the token must include either `profile` or `email` in its scope. With OIDC enabled, user-bound tokens that include `openid` can retrieve `sub` with that scope alone. `profile` grants access to name and preferred username, and `email` grants access to email and its optional boolean `email_verified` claim. `client_credentials` tokens (no associated user) receive `403`.
 
 ```sh
 curl -v localhost:8080/v1/oauth/userinfo \
@@ -421,7 +422,7 @@ curl -v localhost:8080/v1/oauth/userinfo \
 }
 ```
 
-Empty fields are omitted from the response. To populate `email` and `name` in production, run `loaddata` against a fixture that sets them on `oauth_users.email` / `oauth_users.display_name`. To populate them in test mode, see [`POST /test/users`](docs/test_mode_api.md#post-testusers) and [`POST /test/users/{id}/identity`](docs/test_mode_api.md#post-testusersididentity).
+Empty fields are omitted from the response. To populate `email`, `email_verified`, and `name` in production, run `loaddata` against a fixture that sets them on `oauth_users.email`, `oauth_users.email_verified`, and `oauth_users.display_name`. An unknown verification value is omitted. To populate them in test mode, see [`POST /test/users`](docs/test_mode_api.md#post-testusers) and [`POST /test/users/{id}/identity`](docs/test_mode_api.md#post-testusersididentity).
 
 ### PKCE (RFC 7636)
 
@@ -444,6 +445,12 @@ The token endpoint supports three client authentication methods, configured per-
 | `none` | form `client_id` only; PKCE required on the `authorization_code` grant |
 
 Mismatched styles are rejected with `401 invalid_client`. The same rules apply at `/v1/oauth/introspect` and `/v1/oauth/revoke`.
+
+## OpenID Connect
+
+Enable OIDC by configuring a canonical issuer and signing key. The server provides `/.well-known/openid-configuration`, `/v1/oauth/jwks`, authorization-code login with S256 PKCE and nonce, RS256-signed ID tokens, and scope-aware UserInfo. In test mode the server can generate an ephemeral signing key for local integration tests.
+
+See the [local OIDC setup guide](docs/oidc.md) for a copyable container launch and seed sequence, client configuration, issuer networking, and the supported OIDC capabilities.
 
 ## Test Mode
 
@@ -479,6 +486,8 @@ curl -s -u acme:s3cret localhost:8080/v1/oauth/tokens \
 ```
 
 The full API reference for every `/test/*` endpoint, including request and response payloads, action shape for the script queue, body templates, recorder semantics, and the test-mode-specific behavior toggles, lives in [`docs/test_mode_api.md`](docs/test_mode_api.md).
+
+For standard OpenID Connect discovery and browser login, follow the [local OIDC setup guide](docs/oidc.md).
 
 `/test/resource/{path}` is a sample protected resource that is mounted in **both** modes (production and test mode) so an operator can manually validate an OAuth flow against a real protected endpoint:
 

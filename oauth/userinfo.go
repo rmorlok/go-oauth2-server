@@ -8,24 +8,18 @@ import (
 	"github.com/RichardKnop/go-oauth2-server/util/response"
 )
 
-// userinfoRequiredScopes are the scopes that satisfy /v1/oauth/userinfo.
-// Tokens that do not have at least one of these in their granted scope
-// receive 403 insufficient_scope.
+// userinfoRequiredScopes are the scopes the legacy OAuth UserInfo
+// endpoint accepts. OIDC access tokens instead require openid.
 const userinfoRequiredScopes = "profile email"
 
 // UserinfoResponse is the JSON returned by /v1/oauth/userinfo. Empty
 // fields are omitted so callers can distinguish "not set" from "empty
 // string".
-type UserinfoResponse struct {
-	Sub               string `json:"sub"`
-	Email             string `json:"email,omitempty"`
-	PreferredUsername string `json:"preferred_username,omitempty"`
-	Name              string `json:"name,omitempty"`
-}
+type UserinfoResponse = IdentityClaims
 
-// userinfoHandler handles GET (and POST) /v1/oauth/userinfo. Per RFC 7662
-// §2.1 the endpoint is bearer-authenticated; the access token must have
-// at least one of the userinfoRequiredScopes.
+// userinfoHandler handles GET and POST /v1/oauth/userinfo. The endpoint
+// authenticates the bearer token and requires a user with the appropriate
+// identity scopes.
 func (s *Service) userinfoHandler(w http.ResponseWriter, r *http.Request) {
 	ctx, span := s.telem.StartUserinfo(r.Context())
 	defer span.End()
@@ -47,7 +41,8 @@ func (s *Service) userinfoHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !HasAnyScope(accessToken.Scope, userinfoRequiredScopes) {
+	oidcToken := s.OIDCEnabled() && HasAllScopes(accessToken.Scope, "openid")
+	if !oidcToken && !HasAnyScope(accessToken.Scope, userinfoRequiredScopes) {
 		err := errors.New("insufficient_scope")
 		s.telem.FinishWithError(span, err, "insufficient_scope")
 		s.telem.RecordUserinfo(ctx, err, "insufficient_scope")
@@ -74,18 +69,15 @@ func (s *Service) userinfoHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := UserinfoResponse{
-		Sub:               user.ID,
-		PreferredUsername: user.Username,
+	claimScope := accessToken.Scope
+	if !oidcToken {
+		// Historically either identity scope has allowed all stored profile
+		// and email fields. Preserve the OAuth-only response contract.
+		claimScope = userinfoRequiredScopes
 	}
-	if user.SubOverride.Valid && user.SubOverride.String != "" {
-		resp.Sub = user.SubOverride.String
-	}
-	if user.Email.Valid {
-		resp.Email = user.Email.String
-	}
-	if user.DisplayName.Valid {
-		resp.Name = user.DisplayName.String
+	resp := IdentityClaimsForUser(user, claimScope)
+	if !oidcToken {
+		resp.EmailVerified = nil
 	}
 	s.telem.RecordUserinfo(ctx, nil, "")
 	response.WriteJSON(w, resp, http.StatusOK)

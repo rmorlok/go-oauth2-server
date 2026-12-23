@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/RichardKnop/go-oauth2-server/models"
+	"github.com/RichardKnop/go-oauth2-server/oauth"
 	"github.com/RichardKnop/go-oauth2-server/oauth/roles"
 	"github.com/jinzhu/gorm"
 )
@@ -37,5 +38,5 @@ func Seed(db *gorm.DB) error {
 		}
 	}
 
-	return nil
+	return oauth.EnsureOIDCScope(db)
 }

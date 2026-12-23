@@ -18,15 +18,12 @@ import (
 )
 
 // RunServer runs the app
-func RunServer(configBackend string, opts ...config.TelemetryOptions) error {
-	cnf, db, err := initConfigDB(true, true, configBackend)
+func RunServer(configBackend string, opts ...config.ServerOption) error {
+	cnf, db, err := initConfigDB(true, true, configBackend, opts...)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if len(opts) > 0 {
-		opts[0].ApplyTo(cnf)
-	}
 
 	providers, err := telemetry.Init(context.Background(), cnf.Telemetry)
 	if err != nil {

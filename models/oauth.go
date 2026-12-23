@@ -73,9 +73,10 @@ type OauthUser struct {
 	// Identity attributes returned by /v1/oauth/userinfo. All optional;
 	// when SubOverride is null/empty, userinfo falls back to the user's
 	// UUID for `sub`.
-	Email       sql.NullString `sql:"type:varchar(254)"`
-	DisplayName sql.NullString `sql:"type:varchar(254)"`
-	SubOverride sql.NullString `sql:"type:varchar(254)"`
+	Email         sql.NullString `sql:"type:varchar(254)"`
+	EmailVerified sql.NullBool
+	DisplayName   sql.NullString `sql:"type:varchar(254)"`
+	SubOverride   sql.NullString `sql:"type:varchar(254)"`
 }
 
 // TableName specifies table name
@@ -146,6 +147,11 @@ type OauthAuthorizationCode struct {
 	// code_verifier the same client presents.
 	CodeChallenge       sql.NullString `sql:"type:varchar(128)"`
 	CodeChallengeMethod sql.NullString `sql:"type:varchar(10)"`
+
+	// Bind the optional nonce to an OIDC authorization request. The granted
+	// scope still determines whether redemption may issue an ID token.
+	OIDC  bool           `gorm:"column:oidc" sql:"not null;default:false"`
+	Nonce sql.NullString `sql:"type:text"`
 }
 
 // TableName specifies table name

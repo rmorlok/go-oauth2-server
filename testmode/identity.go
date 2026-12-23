@@ -1,6 +1,7 @@
 package testmode
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 
@@ -8,25 +9,49 @@ import (
 	"github.com/RichardKnop/go-oauth2-server/util"
 	"github.com/RichardKnop/go-oauth2-server/util/response"
 	"github.com/gorilla/mux"
+	"github.com/jinzhu/gorm"
 )
 
+// optionalBool distinguishes an omitted field from explicit null and
+// either JSON boolean in partial identity updates.
+type optionalBool struct {
+	Present bool
+	Value   sql.NullBool
+}
+
+func (b *optionalBool) UnmarshalJSON(data []byte) error {
+	var value *bool
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	b.Present = true
+	b.Value = sql.NullBool{}
+	if value != nil {
+		b.Value = sql.NullBool{Bool: *value, Valid: true}
+	}
+	return nil
+}
+
 type identityRequest struct {
-	Sub         *string `json:"sub,omitempty"`
-	Email       *string `json:"email,omitempty"`
-	DisplayName *string `json:"display_name,omitempty"`
+	Sub           *string      `json:"sub,omitempty"`
+	Email         *string      `json:"email,omitempty"`
+	EmailVerified optionalBool `json:"email_verified,omitempty"`
+	DisplayName   *string      `json:"display_name,omitempty"`
 }
 
 type identityResponse struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	Email       string `json:"email,omitempty"`
-	DisplayName string `json:"display_name,omitempty"`
-	Sub         string `json:"sub,omitempty"`
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Email         string `json:"email,omitempty"`
+	EmailVerified *bool  `json:"email_verified,omitempty"`
+	DisplayName   string `json:"display_name,omitempty"`
+	Sub           string `json:"sub,omitempty"`
 }
 
 // updateIdentity implements POST /test/users/{id}/identity. Only fields
 // present in the request body are updated; missing fields are left alone.
-// Pass an explicit empty string to clear a field.
+// Pass an explicit empty string to clear a text field, or null to clear
+// email verification.
 func (s *Service) updateIdentity(w http.ResponseWriter, r *http.Request) {
 	userID := mux.Vars(r)["id"]
 	if userID == "" {
@@ -40,15 +65,43 @@ func (s *Service) updateIdentity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		response.Error(w, tx.Error.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer tx.Rollback()
+
 	user := new(models.OauthUser)
-	if s.db.Where("id = ?", userID).First(user).RecordNotFound() {
-		response.Error(w, "user not found", http.StatusNotFound)
+	query := tx.Where("id = ?", userID)
+	if tx.Dialect().GetName() == "postgres" {
+		query = query.Set("gorm:query_option", "FOR UPDATE")
+	}
+	if err := query.First(user).Error; err != nil {
+		if gorm.IsRecordNotFoundError(err) {
+			response.Error(w, "user not found", http.StatusNotFound)
+		} else {
+			response.Error(w, err.Error(), http.StatusInternalServerError)
+		}
 		return
 	}
 
 	updates := map[string]interface{}{}
+	email := user.Email
 	if req.Email != nil {
-		updates["email"] = util.StringOrNull(*req.Email)
+		email = util.StringOrNull(*req.Email)
+		updates["email"] = email
+		if email != user.Email {
+			updates["email_verified"] = sql.NullBool{}
+		}
+	}
+	if req.EmailVerified.Present {
+		verified := req.EmailVerified.Value
+		if verified.Valid && verified.Bool && (!email.Valid || email.String == "") {
+			response.Error(w, "email_verified requires an email address", http.StatusBadRequest)
+			return
+		}
+		updates["email_verified"] = verified
 	}
 	if req.DisplayName != nil {
 		updates["display_name"] = util.StringOrNull(*req.DisplayName)
@@ -57,14 +110,21 @@ func (s *Service) updateIdentity(w http.ResponseWriter, r *http.Request) {
 		updates["sub_override"] = util.StringOrNull(*req.Sub)
 	}
 	if len(updates) > 0 {
-		if err := s.db.Model(user).Updates(updates).Error; err != nil {
+		if err := tx.Model(user).Updates(updates).Error; err != nil {
 			response.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 	}
 
 	// Re-read so the response reflects what was actually persisted.
-	s.db.Where("id = ?", userID).First(user)
+	if err := tx.Where("id = ?", userID).First(user).Error; err != nil {
+		response.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := tx.Commit().Error; err != nil {
+		response.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	response.WriteJSON(w, marshalIdentity(user), http.StatusOK)
 }
 
@@ -110,6 +170,10 @@ func marshalIdentity(user *models.OauthUser) identityResponse {
 	}
 	if user.Email.Valid {
 		resp.Email = user.Email.String
+	}
+	if user.EmailVerified.Valid {
+		verified := user.EmailVerified.Bool
+		resp.EmailVerified = &verified
 	}
 	if user.DisplayName.Valid {
 		resp.DisplayName = user.DisplayName.String

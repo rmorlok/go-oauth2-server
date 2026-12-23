@@ -21,7 +21,6 @@ type ServiceInterface interface {
 	Close()
 
 	// Needed for the newRoutes to be able to register handlers
-	setSessionService(r *http.Request, w http.ResponseWriter)
 	authorizeForm(w http.ResponseWriter, r *http.Request)
 	authorize(w http.ResponseWriter, r *http.Request)
 	loginForm(w http.ResponseWriter, r *http.Request)

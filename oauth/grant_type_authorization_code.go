@@ -12,7 +12,21 @@ import (
 var (
 	// ErrInvalidRedirectURI ...
 	ErrInvalidRedirectURI = errors.New("Invalid redirect URI")
+	ErrIDTokenSigning     = errors.New("Unable to issue ID token")
 )
+
+// ID tokens are short-lived assertions about the authentication performed
+// for the authorization code, independent of access/refresh token lifetime.
+const idTokenLifetime = 5 * time.Minute
+
+type idTokenClaims struct {
+	IdentityClaims
+	Issuer    string  `json:"iss"`
+	Audience  string  `json:"aud"`
+	IssuedAt  int64   `json:"iat"`
+	ExpiresAt int64   `json:"exp"`
+	Nonce     *string `json:"nonce,omitempty"`
+}
 
 func (s *Service) authorizationCodeGrant(r *http.Request, client *models.OauthClient) (resp *AccessTokenResponse, err error) {
 	ctx, span := s.telem.StartGrant(r.Context(), "authorization_code")
@@ -45,18 +59,46 @@ func (s *Service) authorizationCodeGrant(r *http.Request, client *models.OauthCl
 		}
 	}
 
-	// Log in the user
-	accessToken, refreshToken, err := s.Login(
-		authorizationCode.Client,
-		authorizationCode.User,
-		authorizationCode.Scope,
-	)
+	if authorizationCode.User == nil {
+		return nil, ErrAuthorizationCodeUserMissing
+	}
+	if !s.IsRoleAllowed(authorizationCode.User.RoleID.String) {
+		return nil, ErrInvalidUsernameOrPassword
+	}
+
+	// Atomically consume the code and create its token set. The conditional
+	// delete is the first write inside the transaction and can succeed only
+	// once, including if two valid requests fetched the same code above.
+	tx := s.db.Begin()
+	if tx.Error != nil {
+		return nil, tx.Error
+	}
+	defer tx.Rollback()
+	result := tx.Unscoped().Where("id = ? AND client_id = ? AND expires_at > ? AND deleted_at IS NULL", authorizationCode.ID, client.ID, time.Now().UTC()).Delete(new(models.OauthAuthorizationCode))
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return nil, ErrAuthorizationCodeNotFound
+	}
+
+	accessToken, err := grantAccessTokenTx(tx, client, authorizationCode.User, s.cnf.Oauth.AccessTokenLifetime, authorizationCode.Scope)
 	if err != nil {
 		return nil, err
 	}
 
-	// Delete the authorization code
-	s.db.Unscoped().Delete(&authorizationCode)
+	var refreshToken *models.OauthRefreshToken
+	if s.OIDCEnabled() {
+		// A refresh token previously issued to this user and client may
+		// carry different scopes, including unconsented identity claims.
+		// Bind this token to the scope granted to the redeemed code.
+		refreshToken, err = createRefreshToken(tx, client, authorizationCode.User, s.cnf.Oauth.RefreshTokenLifetime, authorizationCode.Scope)
+	} else {
+		refreshToken, err = getOrCreateRefreshToken(tx, client, authorizationCode.User, s.cnf.Oauth.RefreshTokenLifetime, authorizationCode.Scope, false)
+	}
+	if err != nil {
+		return nil, err
+	}
 
 	// Create response
 	accessTokenResponse, err := NewAccessTokenResponse(
@@ -66,6 +108,27 @@ func (s *Service) authorizationCodeGrant(r *http.Request, client *models.OauthCl
 		tokentypes.Bearer,
 	)
 	if err != nil {
+		return nil, err
+	}
+	if s.OIDCEnabled() && authorizationCode.OIDC && HasAllScopes(authorizationCode.Scope, "openid") {
+		now := time.Now().UTC()
+		claims := idTokenClaims{
+			IdentityClaims: IdentityClaimsForUser(authorizationCode.User, authorizationCode.Scope),
+			Issuer:         s.oidc.Issuer(),
+			Audience:       client.Key,
+			IssuedAt:       now.Unix(),
+			ExpiresAt:      now.Add(idTokenLifetime).Unix(),
+		}
+		if authorizationCode.Nonce.Valid {
+			claims.Nonce = &authorizationCode.Nonce.String
+		}
+		idToken, signErr := s.oidc.SignIDToken(claims)
+		if signErr != nil {
+			return nil, ErrIDTokenSigning
+		}
+		accessTokenResponse.IDToken = idToken
+	}
+	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
 

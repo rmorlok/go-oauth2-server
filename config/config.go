@@ -39,6 +39,15 @@ type OauthConfig struct {
 	SyntheticRefreshScope string
 }
 
+// OIDCConfig opts into OpenID Connect using a canonical issuer URL and an
+// operator-supplied RSA private key file. Test mode can generate a key when
+// SigningKeyFile is empty. AllowInsecureHTTP is only honored in development.
+type OIDCConfig struct {
+	Issuer            string `json:"issuer"`
+	SigningKeyFile    string `json:"signing_key_file,omitempty"`
+	AllowInsecureHTTP bool   `json:"allow_insecure_http,omitempty"`
+}
+
 // SessionConfig stores session configuration for the web app
 type SessionConfig struct {
 	Secret string
@@ -70,9 +79,11 @@ type LoggingConfig struct {
 type Config struct {
 	Database      DatabaseConfig
 	Oauth         OauthConfig
+	OIDC          *OIDCConfig `json:"oidc,omitempty"`
 	Session       SessionConfig
 	Telemetry     telemetry.Config
 	Logging       LoggingConfig
 	IsDevelopment bool
-	TestMode      bool
+	// TestMode is set only by the in-process test-mode startup path.
+	TestMode bool `json:"-"`
 }

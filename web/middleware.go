@@ -3,9 +3,57 @@ package web
 import (
 	"net/http"
 
+	"github.com/RichardKnop/go-oauth2-server/oauth"
 	"github.com/RichardKnop/go-oauth2-server/session"
 	"github.com/gorilla/context"
 )
+
+// oidcAuthorizeMiddleware validates the OIDC callback even before login,
+// so an invalid authorization request cannot redirect to an unregistered
+// destination after a user approves or denies consent.
+type oidcAuthorizeMiddleware struct {
+	service ServiceInterface
+}
+
+func (m *oidcAuthorizeMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+	oauthService := m.service.GetOauthService()
+	var requestedOIDC bool
+	if oauthService.OIDCEnabled() {
+		for _, scope := range r.Form["scope"] {
+			if oauth.HasAllScopes(scope, "openid") {
+				requestedOIDC = true
+				break
+			}
+		}
+	}
+	if !requestedOIDC {
+		next(w, r)
+		return
+	}
+
+	// The consent form posts the decision while retaining authorization
+	// parameters in the URL. Refuse conflicting or repeated parameters.
+	for _, parameter := range []string{"client_id", "response_type", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"} {
+		if len(r.Form[parameter]) > 1 {
+			http.Error(w, "duplicate authorization parameter", http.StatusBadRequest)
+			return
+		}
+	}
+	client, err := oauthService.FindClientByClientID(r.Form.Get("client_id"))
+	if err != nil {
+		http.Error(w, "invalid client", http.StatusBadRequest)
+		return
+	}
+	if _, err := oauth.ValidateOIDCRedirectURI(client, r.Form.Get("redirect_uri")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if r.Form.Get("response_type") != "code" {
+		http.Error(w, "OIDC requires response_type=code", http.StatusBadRequest)
+		return
+	}
+	next(w, r)
+}
 
 // parseFormMiddleware parses the form so r.Form becomes available
 type parseFormMiddleware struct{}
@@ -33,8 +81,7 @@ func newGuestMiddleware(service ServiceInterface) *guestMiddleware {
 // ServeHTTP as per the negroni.Handler interface
 func (m *guestMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
 	// Initialise the session service
-	m.service.setSessionService(r, w)
-	sessionService := m.service.GetSessionService()
+	sessionService := m.service.GetSessionService().ForRequest(r, w)
 
 	// Attempt to start the session
 	if err := sessionService.StartSession(); err != nil {
@@ -60,8 +107,7 @@ func newLoggedInMiddleware(service ServiceInterface) *loggedInMiddleware {
 // ServeHTTP as per the negroni.Handler interface
 func (m *loggedInMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
 	// Initialise the session service
-	m.service.setSessionService(r, w)
-	sessionService := m.service.GetSessionService()
+	sessionService := m.service.GetSessionService().ForRequest(r, w)
 
 	// Attempt to start the session
 	if err := sessionService.StartSession(); err != nil {
@@ -74,17 +120,13 @@ func (m *loggedInMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, n
 	// Try to get a user session
 	userSession, err := sessionService.GetUserSession()
 	if err != nil {
-		query := r.URL.Query()
-		query.Set("login_redirect_uri", r.URL.Path)
-		redirectWithQueryString("/web/login", query, w, r)
+		m.redirectToLogin(w, r)
 		return
 	}
 
 	// Authenticate
 	if err := m.authenticate(userSession); err != nil {
-		query := r.URL.Query()
-		query.Set("login_redirect_uri", r.URL.Path)
-		redirectWithQueryString("/web/login", query, w, r)
+		m.redirectToLogin(w, r)
 		return
 	}
 
@@ -92,6 +134,24 @@ func (m *loggedInMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, n
 	sessionService.SetUserSession(userSession)
 
 	next(w, r)
+}
+
+func (m *loggedInMiddleware) redirectToLogin(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	if m.service.GetOauthService().OIDCEnabled() && oauth.HasAllScopes(r.Form.Get("scope"), "openid") {
+		// A POST authorization request may carry its parameters in the
+		// body. Preserve the validated request through login without
+		// carrying any consent decision into the next page.
+		for _, parameter := range []string{"client_id", "response_type", "redirect_uri", "scope", "state", "nonce", "code_challenge", "code_challenge_method"} {
+			if r.Form.Has(parameter) {
+				query.Set(parameter, r.Form.Get(parameter))
+			}
+		}
+		query.Del("allow")
+		query.Del("deny")
+	}
+	query.Set("login_redirect_uri", r.URL.Path)
+	redirectWithQueryString("/web/login", query, w, r)
 }
 
 func (m *loggedInMiddleware) authenticate(userSession *session.UserSession) error {

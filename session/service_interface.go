@@ -4,6 +4,7 @@ import "net/http"
 
 // ServiceInterface defines exported methods
 type ServiceInterface interface {
+	ForRequest(r *http.Request, w http.ResponseWriter) ServiceInterface
 	SetSessionService(r *http.Request, w http.ResponseWriter)
 	StartSession() error
 	GetUserSession() (*UserSession, error)

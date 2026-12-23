@@ -20,6 +20,7 @@ var (
 	otelProtocol     string
 	otelServiceName  string
 	otelInsecure     bool
+	oidcOptions      config.OIDCOptions
 )
 
 func init() {
@@ -88,6 +89,24 @@ func main() {
 			EnvVar:      "GO_OAUTH2_OTEL_INSECURE,GO_OAUTH2_TEST_OTEL_INSECURE",
 			Destination: &otelInsecure,
 		},
+		cli.StringFlag{
+			Name:        "oidc-issuer",
+			Usage:       "canonical public OIDC issuer URL (empty disables OIDC unless configured in the backend)",
+			EnvVar:      "GO_OAUTH2_OIDC_ISSUER",
+			Destination: &oidcOptions.Issuer,
+		},
+		cli.StringFlag{
+			Name:        "oidc-signing-key-file",
+			Usage:       "PEM-encoded RSA private key file (test mode can generate an ephemeral key)",
+			EnvVar:      "GO_OAUTH2_OIDC_SIGNING_KEY_FILE",
+			Destination: &oidcOptions.SigningKeyFile,
+		},
+		cli.BoolFlag{
+			Name:        "oidc-allow-insecure-http",
+			Usage:       "allow a local HTTP OIDC issuer in development or test mode",
+			EnvVar:      "GO_OAUTH2_OIDC_ALLOW_INSECURE_HTTP",
+			Destination: &oidcOptions.AllowInsecureHTTP,
+		},
 	}
 
 	// Set the CLI app commands
@@ -112,9 +131,9 @@ func main() {
 			Flags: runserverFlags,
 			Action: func(c *cli.Context) error {
 				if testMode {
-					return cmd.RunTestServer(testDBPath, testPort, telemetryOptions())
+					return cmd.RunTestServer(testDBPath, testPort, telemetryOptions(), oidcOptions)
 				}
-				return cmd.RunServer(configBackend, telemetryOptions())
+				return cmd.RunServer(configBackend, telemetryOptions(), oidcOptions)
 			},
 		},
 	}

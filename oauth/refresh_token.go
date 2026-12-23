@@ -6,6 +6,7 @@ import (
 
 	"github.com/RichardKnop/go-oauth2-server/models"
 	"github.com/RichardKnop/go-oauth2-server/util"
+	"github.com/jinzhu/gorm"
 )
 
 var (
@@ -24,11 +25,15 @@ var (
 // GetOrCreateRefreshToken retrieves an existing refresh token, if expired,
 // the token gets deleted and new refresh token is created
 func (s *Service) GetOrCreateRefreshToken(client *models.OauthClient, user *models.OauthUser, expiresIn int, scope string) (*models.OauthRefreshToken, error) {
+	return getOrCreateRefreshToken(s.db, client, user, expiresIn, scope, s.OIDCEnabled())
+}
+
+func getOrCreateRefreshToken(db *gorm.DB, client *models.OauthClient, user *models.OauthUser, expiresIn int, scope string, exactScope bool) (*models.OauthRefreshToken, error) {
 	// Try to fetch an existing refresh token first. Revoked tokens (from
 	// rotation or RFC 7009 revocation) are treated as not-found so a fresh
 	// token is issued.
 	refreshToken := new(models.OauthRefreshToken)
-	query := models.OauthRefreshTokenPreload(s.db).
+	query := models.OauthRefreshTokenPreload(db).
 		Where("client_id = ?", client.ID).
 		Where("revoked_at IS NULL")
 	if user != nil && len([]rune(user.ID)) > 0 {
@@ -36,7 +41,14 @@ func (s *Service) GetOrCreateRefreshToken(client *models.OauthClient, user *mode
 	} else {
 		query = query.Where("user_id IS NULL")
 	}
-	found := !query.First(refreshToken).RecordNotFound()
+	if exactScope {
+		query = query.Where("scope = ?", scope)
+	}
+	result := query.First(refreshToken)
+	found := !result.RecordNotFound()
+	if found && result.Error != nil {
+		return nil, result.Error
+	}
 
 	// Check if the token is expired, if found
 	var expired bool
@@ -46,19 +58,26 @@ func (s *Service) GetOrCreateRefreshToken(client *models.OauthClient, user *mode
 
 	// If the refresh token has expired, delete it
 	if expired {
-		s.db.Unscoped().Delete(refreshToken)
+		if err := db.Unscoped().Delete(refreshToken).Error; err != nil {
+			return nil, err
+		}
 	}
 
 	// Create a new refresh token if it expired or was not found
 	if expired || !found {
-		refreshToken = models.NewOauthRefreshToken(client, user, expiresIn, scope)
-		if err := s.db.Create(refreshToken).Error; err != nil {
-			return nil, err
-		}
-		refreshToken.Client = client
-		refreshToken.User = user
+		return createRefreshToken(db, client, user, expiresIn, scope)
 	}
 
+	return refreshToken, nil
+}
+
+func createRefreshToken(db *gorm.DB, client *models.OauthClient, user *models.OauthUser, expiresIn int, scope string) (*models.OauthRefreshToken, error) {
+	refreshToken := models.NewOauthRefreshToken(client, user, expiresIn, scope)
+	if err := db.Create(refreshToken).Error; err != nil {
+		return nil, err
+	}
+	refreshToken.Client = client
+	refreshToken.User = user
 	return refreshToken, nil
 }
 

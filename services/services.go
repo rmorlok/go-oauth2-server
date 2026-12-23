@@ -1,11 +1,13 @@
 package services
 
 import (
+	"fmt"
 	"reflect"
 
 	"github.com/RichardKnop/go-oauth2-server/config"
 	"github.com/RichardKnop/go-oauth2-server/health"
 	"github.com/RichardKnop/go-oauth2-server/oauth"
+	"github.com/RichardKnop/go-oauth2-server/oidc"
 	"github.com/RichardKnop/go-oauth2-server/session"
 	"github.com/RichardKnop/go-oauth2-server/web"
 	"github.com/gorilla/sessions"
@@ -57,7 +59,19 @@ func Init(cnf *config.Config, db *gorm.DB) error {
 	}
 
 	if nil == reflect.TypeOf(OauthService) {
-		OauthService = oauth.NewService(cnf, db)
+		provider, err := oidc.NewProvider(cnf)
+		if err != nil {
+			return err
+		}
+		if provider != nil {
+			// The validated provider is immutable even if the remote config
+			// reloads. Keep SQL bind values out of logs for its lifetime.
+			db.LogMode(false)
+			if err := oauth.EnsureOIDCScope(db); err != nil {
+				return fmt.Errorf("registering OIDC scope: %w", err)
+			}
+		}
+		OauthService = oauth.NewService(cnf, db, provider)
 	}
 
 	if nil == reflect.TypeOf(SessionService) {

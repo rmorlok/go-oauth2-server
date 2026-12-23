@@ -15,12 +15,12 @@ const (
 //
 // dbPath is the SQLite database path; pass ":memory:" for an ephemeral DB.
 func NewConfig(dbPath string) *config.Config {
-	return NewConfigWithOptions(dbPath, config.TelemetryOptions{})
+	return NewConfigWithOptions(dbPath)
 }
 
 // NewConfigWithOptions returns the same test-mode config as NewConfig plus
 // explicit test-mode overrides such as telemetry export settings.
-func NewConfigWithOptions(dbPath string, opts config.TelemetryOptions) *config.Config {
+func NewConfigWithOptions(dbPath string, opts ...config.ServerOption) *config.Config {
 	cnf := &config.Config{
 		Database: config.DatabaseConfig{
 			Type:         "sqlite3",
@@ -43,6 +43,8 @@ func NewConfigWithOptions(dbPath string, opts config.TelemetryOptions) *config.C
 		IsDevelopment: true,
 		TestMode:      true,
 	}
-	opts.ApplyTo(cnf)
+	for _, opt := range opts {
+		opt.ApplyTo(cnf)
+	}
 	return cnf
 }

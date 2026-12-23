@@ -121,6 +121,10 @@ var redactedFormFields = map[string]struct{}{
 	"password":      {},
 	"code_verifier": {},
 	"refresh_token": {},
+	"access_token":  {},
+	"token":         {},
+	"id_token":      {},
+	"id_token_hint": {},
 }
 
 // sanitizeHeaders copies headers, redacts Authorization values to keep just
@@ -142,6 +146,19 @@ func sanitizeHeaders(h http.Header) map[string]string {
 			} else {
 				out[canonical] = "<redacted>"
 			}
+		case "Referer":
+			if len(values) == 0 {
+				continue
+			}
+			referer, err := url.Parse(values[0])
+			if err != nil {
+				out[canonical] = "<redacted>"
+				continue
+			}
+			referer.RawQuery = url.Values(sanitizeForm(referer.Query())).Encode()
+			referer.Fragment = ""
+			referer.RawFragment = ""
+			out[canonical] = referer.String()
 		default:
 			out[canonical] = strings.Join(values, ", ")
 		}
@@ -200,7 +217,7 @@ func (m *recorderMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request, n
 		Endpoint:  endpoint,
 		ClientID:  extractClientID(r, r.PostForm),
 		Headers:   sanitizeHeaders(r.Header),
-		Query:     map[string][]string(r.URL.Query()),
+		Query:     sanitizeForm(r.URL.Query()),
 		Form:      sanitizeForm(r.PostForm),
 	}
 	m.rec.Record(entry)

@@ -3,6 +3,7 @@ package web
 import (
 	"net/http"
 
+	"github.com/RichardKnop/go-oauth2-server/oauth"
 	"github.com/RichardKnop/go-oauth2-server/session"
 )
 
@@ -47,13 +48,18 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, r.RequestURI, http.StatusFound)
 		return
 	}
-
 	// Get the scope string
 	scope, err := s.oauthService.GetScope(r.Form.Get("scope"))
 	if err != nil {
 		sessionService.SetFlashMessage(err.Error())
 		http.Redirect(w, r, r.RequestURI, http.StatusFound)
 		return
+	}
+	isOIDC := s.oauthService.OIDCEnabled() && oauth.HasAllScopes(scope, "openid")
+	if isOIDC {
+		// Browser session tokens authenticate the user to the provider.
+		// The relying party's identity scopes are granted after consent.
+		scope = s.oauthService.GetDefaultScope()
 	}
 
 	// Log in the user
@@ -84,7 +90,9 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 	// Redirect to the authorize page by default but allow redirection to other
 	// pages by specifying a path with login_redirect_uri query string param
 	loginRedirectURI := r.URL.Query().Get("login_redirect_uri")
-	if loginRedirectURI == "" {
+	if isOIDC {
+		loginRedirectURI = "/web/authorize"
+	} else if loginRedirectURI == "" {
 		loginRedirectURI = "/web/admin"
 	}
 	redirectWithQueryString(loginRedirectURI, r.URL.Query(), w, r)

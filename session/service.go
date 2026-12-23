@@ -4,6 +4,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/RichardKnop/go-oauth2-server/config"
 	"github.com/gorilla/sessions"
@@ -42,16 +43,29 @@ func init() {
 
 // NewService returns a new Service instance
 func NewService(cnf *config.Config, sessionStore sessions.Store) *Service {
-	return &Service{
-		// Session cookie storage
-		sessionStore: sessionStore,
-		// Session options
-		sessionOptions: &sessions.Options{
+	service := &Service{sessionStore: sessionStore}
+	if cnf.OIDC != nil {
+		// An explicitly enabled local HTTP issuer needs a non-Secure
+		// session cookie. Use the canonical issuer scheme so HTTPS behind
+		// a reverse proxy continues to require Secure cookies.
+		service.sessionOptions = &sessions.Options{
 			Path:     cnf.Session.Path,
 			MaxAge:   cnf.Session.MaxAge,
-			HttpOnly: cnf.Session.HTTPOnly,
-		},
+			HttpOnly: true,
+			Secure:   !strings.HasPrefix(cnf.OIDC.Issuer, "http://"),
+			SameSite: http.SameSiteLaxMode,
+		}
+		if service.sessionOptions.Path == "" {
+			service.sessionOptions.Path = "/"
+		}
 	}
+	return service
+}
+
+// ForRequest creates a request-local session service. Only the cookie store
+// and immutable options are shared between simultaneous browser requests.
+func (s *Service) ForRequest(r *http.Request, w http.ResponseWriter) ServiceInterface {
+	return &Service{sessionStore: s.sessionStore, sessionOptions: s.sessionOptions, r: r, w: w}
 }
 
 // SetSessionService sets the request and responseWriter on the session service
@@ -66,6 +80,10 @@ func (s *Service) StartSession() error {
 	session, err := s.sessionStore.Get(s.r, StorageSessionName)
 	if err != nil {
 		return err
+	}
+	if s.sessionOptions != nil {
+		options := *s.sessionOptions
+		session.Options = &options
 	}
 	s.session = session
 	return nil

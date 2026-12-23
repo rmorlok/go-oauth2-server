@@ -147,6 +147,11 @@ type OauthAuthorizationCode struct {
 	// code_verifier the same client presents.
 	CodeChallenge       sql.NullString `sql:"type:varchar(128)"`
 	CodeChallengeMethod sql.NullString `sql:"type:varchar(10)"`
+
+	// Bind the optional nonce to an OIDC authorization request. The granted
+	// scope still determines whether redemption may issue an ID token.
+	OIDC  bool           `gorm:"column:oidc" sql:"not null;default:false"`
+	Nonce sql.NullString `sql:"type:text"`
 }
 
 // TableName specifies table name

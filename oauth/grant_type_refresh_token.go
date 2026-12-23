@@ -46,6 +46,14 @@ func (s *Service) refreshTokenGrant(r *http.Request, client *models.OauthClient)
 	)
 	if s.cnf.Oauth.RefreshTokenRotation {
 		accessToken, refreshToken, err = s.rotateRefreshToken(theRefreshToken, scope)
+	} else if s.OIDCEnabled() {
+		// Keep the validated token's own authorization rather than finding
+		// another refresh token issued to the same user and client.
+		if theRefreshToken.User != nil && !s.IsRoleAllowed(theRefreshToken.User.RoleID.String) {
+			return nil, ErrInvalidUsernameOrPassword
+		}
+		accessToken, err = s.GrantAccessToken(theRefreshToken.Client, theRefreshToken.User, s.cnf.Oauth.AccessTokenLifetime, scope)
+		refreshToken = theRefreshToken
 	} else {
 		// Legacy non-rotation path: reuses the existing refresh token.
 		accessToken, refreshToken, err = s.Login(

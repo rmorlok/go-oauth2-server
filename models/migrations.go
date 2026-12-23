@@ -41,6 +41,10 @@ var (
 			Name:     "user_email_verified",
 			Function: migrate0008,
 		},
+		{
+			Name:     "oidc_authorization_code",
+			Function: migrate0009,
+		},
 	}
 )
 
@@ -208,6 +212,15 @@ func migrate0007(db *gorm.DB, name string) error {
 func migrate0008(db *gorm.DB, name string) error {
 	if err := db.AutoMigrate(new(OauthUser)).Error; err != nil {
 		return fmt.Errorf("Error adding email verification column: %s", err)
+	}
+	return nil
+}
+
+// migrate0009 adds the nullable nonce and OIDC marker. Existing codes
+// are OAuth-only and have no nonce.
+func migrate0009(db *gorm.DB, name string) error {
+	if err := db.AutoMigrate(new(OauthAuthorizationCode)).Error; err != nil {
+		return fmt.Errorf("Error adding OIDC authorization code columns: %s", err)
 	}
 	return nil
 }

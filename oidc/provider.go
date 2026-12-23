@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -81,6 +82,17 @@ func validateIssuer(settings config.OIDCConfig, development bool) error {
 			return errors.New("oidc: issuer has an invalid port")
 		}
 	}
+	// net/url permits some malformed IPv6 authorities. Brackets are
+	// required for IPv6 literals and are not valid around other hosts.
+	host := issuer.Hostname()
+	if strings.HasPrefix(issuer.Host, "[") {
+		address, err := netip.ParseAddr(host)
+		if err != nil || !address.Is6() {
+			return errors.New("oidc: issuer has an invalid IPv6 address")
+		}
+	} else if strings.Contains(host, ":") {
+		return errors.New("oidc: issuer IPv6 address must be bracketed")
+	}
 	if issuer.Scheme == "http" && !(settings.AllowInsecureHTTP && development) {
 		return errors.New("oidc: HTTPS issuer required unless insecure HTTP is explicitly enabled for development or test mode")
 	}
@@ -101,7 +113,13 @@ func loadSigningKey(path string, testMode bool) (*rsa.PrivateKey, error) {
 
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("oidc: could not read signing key file: %w", err)
+		// An operator may inadvertently paste key contents in the filename
+		// setting. The OS error includes that setting, so omit its path.
+		var pathError *os.PathError
+		if errors.As(err, &pathError) {
+			return nil, fmt.Errorf("oidc: could not read signing key file: %w", pathError.Err)
+		}
+		return nil, errors.New("oidc: could not read signing key file")
 	}
 	block, rest := pem.Decode(data)
 	if block == nil || len(strings.TrimSpace(string(rest))) != 0 || len(block.Headers) != 0 {

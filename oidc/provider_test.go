@@ -35,6 +35,7 @@ func TestInvalidProviderConfiguration(t *testing.T) {
 		"", "http://", "/relative", "smtp://example.com", "https://example.com:99999", "https://example.com:",
 		"https://user:password@example.com", "https://example.com/path", "https://example.com?", "https://example.com?q=1",
 		"https://example.com#", "https://example.com#fragment", "https://example.com/%2F", "HTTPS://example.com",
+		"https://[not-ipv6]", "https://[127.0.0.1]", "https://2001:db8::1",
 	} {
 		t.Run(issuer, func(t *testing.T) {
 			_, err := NewProvider(&config.Config{OIDC: &config.OIDCConfig{Issuer: issuer}, TestMode: true})
@@ -46,6 +47,8 @@ func TestInvalidProviderConfiguration(t *testing.T) {
 	require.ErrorContains(t, err, "signing key file is required")
 	_, err = NewProvider(&config.Config{OIDC: &config.OIDCConfig{Issuer: "http://localhost:8080"}, TestMode: true})
 	require.ErrorContains(t, err, "HTTPS issuer required")
+	require.NoError(t, validateIssuer(config.OIDCConfig{Issuer: "https://[2001:db8::1]:8443"}, false))
+	require.NoError(t, validateIssuer(config.OIDCConfig{Issuer: "http://[::1]:8080", AllowInsecureHTTP: true}, true))
 	_, err = NewProvider(&config.Config{OIDC: &config.OIDCConfig{Issuer: "http://localhost:8080", AllowInsecureHTTP: true}})
 	require.ErrorContains(t, err, "HTTPS issuer required")
 
@@ -59,6 +62,10 @@ func TestInvalidProviderConfiguration(t *testing.T) {
 	_, err = NewProvider(&config.Config{OIDC: &config.OIDCConfig{Issuer: "https://example.com", SigningKeyFile: invalid}})
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "invalid-private-key-material")
+	const accidentalPEM = "-----BEGIN PRIVATE KEY-----\naccidental-private-key-material\n-----END PRIVATE KEY-----"
+	_, err = NewProvider(&config.Config{OIDC: &config.OIDCConfig{Issuer: "https://example.com", SigningKeyFile: accidentalPEM}})
+	require.ErrorContains(t, err, "could not read signing key file")
+	require.NotContains(t, err.Error(), "accidental-private-key-material")
 }
 
 func TestOperatorSigningKey(t *testing.T) {

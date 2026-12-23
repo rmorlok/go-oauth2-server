@@ -64,6 +64,9 @@ func Init(cnf *config.Config, db *gorm.DB) error {
 			return err
 		}
 		if provider != nil {
+			// The validated provider is immutable even if the remote config
+			// reloads. Keep SQL bind values out of logs for its lifetime.
+			db.LogMode(false)
 			if err := oauth.EnsureOIDCScope(db); err != nil {
 				return fmt.Errorf("registering OIDC scope: %w", err)
 			}

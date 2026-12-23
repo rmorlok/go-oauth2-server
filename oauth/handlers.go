@@ -18,6 +18,8 @@ var (
 // tokensHandler handles all OAuth 2.0 grant types
 // (POST /v1/oauth/tokens)
 func (s *Service) tokensHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	ctx, span := s.telem.StartTokens(r.Context())
 	defer span.End()
 	r = r.WithContext(ctx)
@@ -64,6 +66,10 @@ func (s *Service) tokensHandler(w http.ResponseWriter, r *http.Request) {
 		errCode := oauthErrorCode(err)
 		s.telem.FinishWithError(span, err, errCode)
 		s.telem.RecordTokenIssued(ctx, grantType, client.Key, err, errCode)
+		if s.OIDCEnabled() && grantType == "authorization_code" && errCode == "invalid_grant" {
+			response.WriteJSON(w, map[string]string{"error": errCode, "error_description": err.Error()}, http.StatusBadRequest)
+			return
+		}
 		response.Error(w, err.Error(), getErrStatusCode(err))
 		return
 	}

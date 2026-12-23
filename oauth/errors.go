@@ -8,6 +8,7 @@ var (
 	errStatusCodeMap = map[error]int{
 		ErrAuthorizationCodeNotFound:     http.StatusNotFound,
 		ErrAuthorizationCodeExpired:      http.StatusBadRequest,
+		ErrAuthorizationCodeUserMissing:  http.StatusBadRequest,
 		ErrInvalidRedirectURI:            http.StatusBadRequest,
 		ErrInvalidScope:                  http.StatusBadRequest,
 		ErrInvalidUsernameOrPassword:     http.StatusBadRequest,

@@ -7,9 +7,12 @@ import (
 )
 
 // initConfigDB loads the configuration and connects to the database
-func initConfigDB(mustLoadOnce, keepReloading bool, configBackend string) (*config.Config, *gorm.DB, error) {
+func initConfigDB(mustLoadOnce, keepReloading bool, configBackend string, opts ...config.ServerOption) (*config.Config, *gorm.DB, error) {
 	// Config
 	cnf := config.NewConfig(mustLoadOnce, keepReloading, configBackend)
+	for _, opt := range opts {
+		opt.ApplyTo(cnf)
+	}
 
 	// Database
 	db, err := database.NewDatabase(cnf)

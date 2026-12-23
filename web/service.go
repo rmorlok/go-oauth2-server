@@ -1,8 +1,6 @@
 package web
 
 import (
-	"net/http"
-
 	"github.com/RichardKnop/go-oauth2-server/config"
 	"github.com/RichardKnop/go-oauth2-server/oauth"
 	"github.com/RichardKnop/go-oauth2-server/session"
@@ -41,7 +39,3 @@ func (s *Service) GetSessionService() session.ServiceInterface {
 
 // Close stops any running services
 func (s *Service) Close() {}
-
-func (s *Service) setSessionService(r *http.Request, w http.ResponseWriter) {
-	s.sessionService.SetSessionService(r, w)
-}

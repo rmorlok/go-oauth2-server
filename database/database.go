@@ -51,7 +51,10 @@ func NewDatabase(cnf *config.Config) (*gorm.DB, error) {
 
 		db.DB().SetMaxIdleConns(cnf.Database.MaxIdleConns)
 		db.DB().SetMaxOpenConns(cnf.Database.MaxOpenConns)
-		db.LogMode(cnf.IsDevelopment)
+		// GORM v1's detailed logs interpolate bind values, including
+		// tokens and OIDC nonces. OIDC deployments use parameterized SQL
+		// telemetry for database visibility without exposing those values.
+		db.LogMode(cnf.IsDevelopment && cnf.OIDC == nil)
 
 		if err := dbtelem.RegisterPoolMetrics(cnf.Telemetry, db.DB(), "postgresql"); err != nil {
 			return db, err
@@ -81,7 +84,7 @@ func NewDatabase(cnf *config.Config) (*gorm.DB, error) {
 			return db, err
 		}
 
-		db.LogMode(cnf.IsDevelopment)
+		db.LogMode(cnf.IsDevelopment && cnf.OIDC == nil)
 
 		if err := dbtelem.RegisterPoolMetrics(cnf.Telemetry, db.DB(), "sqlite"); err != nil {
 			return db, err

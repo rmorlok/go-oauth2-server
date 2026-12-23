@@ -84,5 +84,6 @@ type Config struct {
 	Telemetry     telemetry.Config
 	Logging       LoggingConfig
 	IsDevelopment bool
-	TestMode      bool
+	// TestMode is set only by the in-process test-mode startup path.
+	TestMode bool `json:"-"`
 }

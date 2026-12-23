@@ -11,6 +11,14 @@ func redirectWithQueryString(to string, query url.Values, w http.ResponseWriter,
 	http.Redirect(w, r, fmt.Sprintf("%s%s", to, getQueryString(query)), http.StatusFound)
 }
 
+// redirectToCallback merges authorization response parameters with existing
+// registered callback query parameters without appending a second '?'.
+func redirectToCallback(to *url.URL, query url.Values, w http.ResponseWriter, r *http.Request) {
+	callback := *to
+	callback.RawQuery = query.Encode()
+	http.Redirect(w, r, callback.String(), http.StatusFound)
+}
+
 // Redirects to a new path with the query string moved to the URL fragment
 func redirectWithFragment(to string, query url.Values, w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, fmt.Sprintf("%s#%s", to, query.Encode()), http.StatusFound)
@@ -33,7 +41,7 @@ func errorRedirect(w http.ResponseWriter, r *http.Request, redirectURI *url.URL,
 		query.Set("state", state)
 	}
 	if responseType == "code" {
-		redirectWithQueryString(redirectURI.String(), query, w, r)
+		redirectToCallback(redirectURI, query, w, r)
 	}
 	if responseType == "token" {
 		redirectWithFragment(redirectURI.String(), query, w, r)

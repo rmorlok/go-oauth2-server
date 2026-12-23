@@ -27,10 +27,13 @@ func oauthErrorCode(err error) string {
 		return "invalid_client"
 	case ErrInvalidGrantType:
 		return "unsupported_grant_type"
+	case ErrIDTokenSigning:
+		return "server_error"
 	case ErrInvalidUsernameOrPassword,
 		ErrInvalidRedirectURI,
 		ErrAuthorizationCodeNotFound,
 		ErrAuthorizationCodeExpired,
+		ErrAuthorizationCodeUserMissing,
 		ErrRefreshTokenNotFound,
 		ErrRefreshTokenExpired,
 		ErrRefreshTokenRevoked,

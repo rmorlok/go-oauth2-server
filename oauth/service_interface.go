@@ -15,6 +15,7 @@ import (
 type ServiceInterface interface {
 	// Exported methods
 	GetConfig() *config.Config
+	OIDCEnabled() bool
 	RestrictToRoles(allowedRoles ...string)
 	IsRoleAllowed(role string) bool
 	FindRoleByID(id string) (*models.OauthRole, error)
@@ -39,6 +40,7 @@ type ServiceInterface interface {
 	ScopeExists(requestedScope string) bool
 	Login(client *models.OauthClient, user *models.OauthUser, scope string) (*models.OauthAccessToken, *models.OauthRefreshToken, error)
 	GrantAuthorizationCode(client *models.OauthClient, user *models.OauthUser, expiresIn int, redirectURI, scope, codeChallenge, codeChallengeMethod string) (*models.OauthAuthorizationCode, error)
+	GrantAuthorizationCodeWithOptions(client *models.OauthClient, user *models.OauthUser, expiresIn int, redirectURI, scope, codeChallenge, codeChallengeMethod string, options AuthorizationCodeOptions) (*models.OauthAuthorizationCode, error)
 	GrantAccessToken(client *models.OauthClient, user *models.OauthUser, expiresIn int, scope string) (*models.OauthAccessToken, error)
 	GetOrCreateRefreshToken(client *models.OauthClient, user *models.OauthUser, expiresIn int, scope string) (*models.OauthRefreshToken, error)
 	GetValidRefreshToken(token string, client *models.OauthClient) (*models.OauthRefreshToken, error)

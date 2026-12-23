@@ -22,16 +22,17 @@ func parseSince(s string) (time.Time, error) {
 }
 
 type authorizeRequest struct {
-	ClientID            string `json:"client_id"`
-	UserID              string `json:"user_id"`
-	Username            string `json:"username,omitempty"`
-	RedirectURI         string `json:"redirect_uri"`
-	Scope               string `json:"scope"`
-	State               string `json:"state"`
-	Decision            string `json:"decision"`
-	GrantedScope        string `json:"granted_scope,omitempty"`
-	CodeChallenge       string `json:"code_challenge,omitempty"`
-	CodeChallengeMethod string `json:"code_challenge_method,omitempty"`
+	ClientID            string  `json:"client_id"`
+	UserID              string  `json:"user_id"`
+	Username            string  `json:"username,omitempty"`
+	RedirectURI         string  `json:"redirect_uri"`
+	Scope               string  `json:"scope"`
+	State               string  `json:"state"`
+	Nonce               *string `json:"nonce,omitempty"`
+	Decision            string  `json:"decision"`
+	GrantedScope        string  `json:"granted_scope,omitempty"`
+	CodeChallenge       string  `json:"code_challenge,omitempty"`
+	CodeChallengeMethod string  `json:"code_challenge_method,omitempty"`
 }
 
 type authorizeResponse struct {
@@ -66,7 +67,15 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 	// when the request omits it (mirrors /web/authorize behavior). When
 	// both are present, they must match.
 	redirectURI := req.RedirectURI
-	if redirectURI == "" {
+	isOIDC := s.oauthService.OIDCEnabled() && (oauth.HasAllScopes(req.Scope, "openid") || oauth.HasAllScopes(req.GrantedScope, "openid"))
+	var redirectURL *url.URL
+	if isOIDC {
+		redirectURL, err = oauth.ValidateOIDCRedirectURI(client, redirectURI)
+		if err != nil {
+			response.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	} else if redirectURI == "" {
 		if !client.RedirectURI.Valid || client.RedirectURI.String == "" {
 			response.Error(w, "redirect_uri is required (client has no registered URI)", http.StatusBadRequest)
 			return
@@ -77,10 +86,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	redirectURL, err := url.Parse(redirectURI)
-	if err != nil {
-		response.Error(w, "invalid redirect_uri: "+err.Error(), http.StatusBadRequest)
-		return
+	if redirectURL == nil {
+		redirectURL, err = url.Parse(redirectURI)
+		if err != nil {
+			response.Error(w, "invalid redirect_uri: "+err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	// Deny: short-circuit with error redirect; no user lookup required.
@@ -110,8 +121,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		response.Error(w, "invalid scope: "+scopeForCode, http.StatusBadRequest)
 		return
 	}
+	if isOIDC && !oauth.HasAllScopes(req.Scope, resolvedScope) {
+		response.Error(w, oauth.ErrRequestedScopeCannotBeGreater.Error(), http.StatusBadRequest)
+		return
+	}
 
-	authCode, err := s.oauthService.GrantAuthorizationCode(
+	authCode, err := s.oauthService.GrantAuthorizationCodeWithOptions(
 		client,
 		user,
 		s.cnf.Oauth.AuthCodeLifetime,
@@ -119,11 +134,12 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		resolvedScope,
 		req.CodeChallenge,
 		req.CodeChallengeMethod,
+		oauth.AuthorizationCodeOptions{RequestedOIDC: isOIDC, Nonce: req.Nonce},
 	)
 	if err != nil {
 		// PKCE input errors are user errors → 400; everything else → 500.
 		switch err {
-		case oauth.ErrPKCEInvalidRequest, oauth.ErrPKCEMethodUnsupported, oauth.ErrClientRequiresPKCE:
+		case oauth.ErrPKCEInvalidRequest, oauth.ErrPKCEMethodUnsupported, oauth.ErrClientRequiresPKCE, oauth.ErrInvalidRedirectURI:
 			response.Error(w, err.Error(), http.StatusBadRequest)
 		default:
 			response.Error(w, "granting authorization code: "+err.Error(), http.StatusInternalServerError)

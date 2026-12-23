@@ -3,6 +3,7 @@ package oauth
 import (
 	"github.com/RichardKnop/go-oauth2-server/config"
 	"github.com/RichardKnop/go-oauth2-server/oauth/roles"
+	"github.com/RichardKnop/go-oauth2-server/oidc"
 	"github.com/RichardKnop/go-oauth2-server/telemetry/oauthtelem"
 	"github.com/jinzhu/gorm"
 )
@@ -13,17 +14,25 @@ type Service struct {
 	db           *gorm.DB
 	allowedRoles []string
 	telem        *oauthtelem.Recorder
+	oidc         *oidc.Provider
 }
 
 // NewService returns a new Service instance
-func NewService(cnf *config.Config, db *gorm.DB) *Service {
-	return &Service{
+func NewService(cnf *config.Config, db *gorm.DB, providers ...*oidc.Provider) *Service {
+	s := &Service{
 		cnf:          cnf,
 		db:           db,
 		allowedRoles: []string{roles.Superuser, roles.User},
 		telem:        oauthtelem.New(cnf.Telemetry),
 	}
+	if len(providers) > 0 {
+		s.oidc = providers[0]
+	}
+	return s
 }
+
+// OIDCEnabled reports whether this service has a configured OIDC provider.
+func (s *Service) OIDCEnabled() bool { return s.oidc != nil }
 
 // GetConfig returns config.Config instance
 func (s *Service) GetConfig() *config.Config {

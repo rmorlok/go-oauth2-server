@@ -20,6 +20,9 @@ const (
 func (s *Service) RegisterRoutes(router *mux.Router, prefix string) {
 	subRouter := router.PathPrefix(prefix).Subrouter()
 	routes.AddRoutes(s.GetRoutes(), subRouter)
+	if s.OIDCEnabled() {
+		s.oidc.RegisterRoutes(router)
+	}
 }
 
 // GetRoutes returns []routes.Route slice for the oauth service

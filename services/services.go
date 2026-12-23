@@ -6,6 +6,7 @@ import (
 	"github.com/RichardKnop/go-oauth2-server/config"
 	"github.com/RichardKnop/go-oauth2-server/health"
 	"github.com/RichardKnop/go-oauth2-server/oauth"
+	"github.com/RichardKnop/go-oauth2-server/oidc"
 	"github.com/RichardKnop/go-oauth2-server/session"
 	"github.com/RichardKnop/go-oauth2-server/web"
 	"github.com/gorilla/sessions"
@@ -57,7 +58,11 @@ func Init(cnf *config.Config, db *gorm.DB) error {
 	}
 
 	if nil == reflect.TypeOf(OauthService) {
-		OauthService = oauth.NewService(cnf, db)
+		provider, err := oidc.NewProvider(cnf)
+		if err != nil {
+			return err
+		}
+		OauthService = oauth.NewService(cnf, db, provider)
 	}
 
 	if nil == reflect.TypeOf(SessionService) {
